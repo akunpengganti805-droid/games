@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mafia Pro - Admin Approval</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: white; text-align: center; margin: 0; padding: 20px; }
+        .card { background: #1e1e1e; padding: 20px; border-radius: 15px; margin-top: 10px; border: 1px solid #333; }
+        input { width: 85%; padding: 12px; margin: 5px 0; border-radius: 8px; border: 1px solid #444; background: #252525; color: white; }
+        button { background: #e74c3c; color: white; border: none; padding: 10px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 90%; margin: 5px 0; }
+        .approve-btn { background: #2ecc71; width: auto; padding: 5px 15px; margin-left: 10px; }
+        .waiting-item { background: #2c3e50; padding: 10px; margin: 5px 0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+        #night-overlay { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background: black; z-index: 1000; justify-content: center; align-items: center; flex-direction: column; }
+    </style>
+</head>
+<body>
+
+    <div id="night-overlay">
+        <h1 id="night-text">🌙 MALAM TIBA</h1>
+    </div>
+
+    <h2>🎭 MAFIA PRO</h2>
+
+    <div id="login-screen" class="card">
+        <input type="text" id="playerName" placeholder="Nama Kamu">
+        <input type="text" id="roomID" placeholder="Kode Room">
+        <button onclick="requestJoin()">MINTA IZIN MASUK</button>
+        <div id="wait-message" style="display:none; color:#f1c40f; margin-top:10px;">
+            ⏳ Menunggu konfirmasi Admin Faiz...
+        </div>
+        <hr>
+        <input type="password" id="adminCode" placeholder="Kode Admin">
+        <button style="background: #f1c40f; color: black;" onclick="loginAdmin()">PANEL ADMIN</button>
+    </div>
+
+    <div id="game-screen" class="card" style="display:none;">
+        <h3 id="display-nama"></h3>
+        <div id="role-display" style="color:#2ecc71; font-weight:bold;"></div>
+        <div id="life-status">Status: Hidup</div>
+    </div>
+
+    <div id="admin-screen" class="card" style="display:none; border: 2px solid #f1c40f;">
+        <h3>🛠️ MODERATOR FAIZ</h3>
+        
+        <h4>📩 PERMINTAAN MASUK:</h4>
+        <div id="request-list"></div>
+        <hr>
+        
+        <button onclick="kocokPeran()" style="background:#e67e22">MULAI GAME</button>
+        <button onclick="ubahWaktu('malam')" style="background:#34495e">SET MALAM</button>
+        <button onclick="prosesPagi()" style="background:#27ae60">SET PAGI</button>
+        <button onclick="bersihkanRoom()" style="background:#555">RESET ROOM</button>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyDc5iqdMeIdsiNy6Z3Akij6JnWK0BBzxls",
+            authDomain: "mafia-a55b1.firebaseapp.com",
+            databaseURL: "https://mafia-a55b1-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "mafia-a55b1"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        let myName = "", myRoom = "", isAlive = true, isAdmin = false;
+
+        // --- SISTEM REQUEST MASUK ---
+        function requestJoin() {
+            myName = document.getElementById('playerName').value.trim();
+            myRoom = document.getElementById('roomID').value.trim();
+            if(!myName || !myRoom) return alert("Isi data!");
+
+            // Kirim permintaan ke folder 'requests'
+            db.ref(`rooms/${myRoom}/requests/${myName}`).set({ nama: myName });
+            
+            document.getElementById('wait-message').style.display = "block";
+            
+            // Pantau apakah admin sudah memindahkan kita ke folder 'players'
+            db.ref(`rooms/${myRoom}/players/${myName}`).on('value', s => {
+                if(s.exists()) {
+                    document.getElementById('login-screen').style.display = "none";
+                    document.getElementById('game-screen').style.display = "block";
+                    document.getElementById('display-nama').innerText = "Halo, " + myName;
+                    pantauServer();
+                }
+            });
+        }
+
+        // --- ADMIN PANEL: APPROVE ---
+        function loginAdmin() {
+            myRoom = document.getElementById('roomID').value;
+            if(document.getElementById('adminCode').value === "faiz11") {
+                isAdmin = true;
+                document.getElementById('login-screen').style.display = "none";
+                document.getElementById('admin-screen').style.display = "block";
+                pantauPermintaan();
+                pantauServer();
+            }
+        }
+
+        function pantauPermintaan() {
+            db.ref(`rooms/${myRoom}/requests`).on('value', s => {
+                let html = "";
+                s.forEach(req => {
+                    html += `
+                        <div class="waiting-item">
+                            ${req.val().nama}
+                            <button class="approve-btn" onclick="terimaPemain('${req.key}')">TERIMA</button>
+                        </div>`;
+                });
+                document.getElementById('request-list').innerHTML = html || "Tidak ada permintaan.";
+            });
+        }
+
+        function terimaPemain(nama) {
+            // Pindahkan dari requests ke players
+            db.ref(`rooms/${myRoom}/players/${nama}`).set({
+                nama: nama, status: "hidup", online: true, role: "Menunggu..."
+            });
+            // Hapus dari list request
+            db.ref(`rooms/${myRoom}/requests/${nama}`).remove();
+        }
+
+        // --- LOGIKA GAME ---
+        function pantauServer() {
+            db.ref(`rooms/${myRoom}/waktu`).on('value', s => {
+                if(s.val() === 'malam' && !isAdmin && isAlive) document.getElementById('night-overlay').style.display = 'flex';
+                else document.getElementById('night-overlay').style.display = 'none';
+            });
+
+            // Pantau Kematian
+            if(!isAdmin) {
+                db.ref(`rooms/${myRoom}/players/${myName}/status`).on('value', s => {
+                    if(s.val() === "mati" && isAlive) {
+                        isAlive = false;
+                        document.getElementById('life-status').innerHTML = "<b style='color:red'>ANDA MATI</b>";
+                        const u = new SpeechSynthesisUtterance("Anda mati! Anda mati! Anda mati!");
+                        u.lang = 'id-ID'; window.speechSynthesis.speak(u);
+                    }
+                });
+            }
+        }
+
+        function ubahWaktu(w) { db.ref(`rooms/${myRoom}`).update({ waktu: w }); }
+        function bersihkanRoom() { db.ref(`rooms/${myRoom}`).remove(); location.reload(); }
+
+        function kocokPeran() {
+            db.ref(`rooms/${myRoom}/players`).once('value', s => {
+                let keys = Object.keys(s.val());
+                let roles = ["MAFIA", "POLISI", "DOKTER", "WARGA", "MAFIA", "WARGA", "WARGA", "WARGA"].slice(0, keys.length);
+                let shuffled = roles.sort(() => 0.5 - Math.random());
+                keys.forEach((k, i) => db.ref(`rooms/${myRoom}/players/${k}`).update({ role: shuffled[i], status: "hidup" }));
+                db.ref(`rooms/${myRoom}`).update({ waktu: 'pagi' });
+                alert("Game Dimulai!");
+            });
+        }
+    </script>
+</body>
+</html>
